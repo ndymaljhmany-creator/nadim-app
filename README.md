@@ -1,19 +1,20 @@
 # نديم (Nadim)
 
-A native Android application built with Kotlin, Jetpack Compose, Material 3, Room, Coil and an MVVM-style `AndroidViewModel`. The app uses Arabic RTL layout and the calm turquoise/teal palette.
+An Arabic-first social networking app starter built with Kotlin, Jetpack Compose, Material 3, Room, Coil, and MVVM.
 
-## Build and install
+## Build
 
-Open the project in Android Studio (JDK 17, Android SDK 35), or build from the repository root:
+Requires JDK 17 and Android SDK Platform 35.
 
 ```sh
-./gradlew assembleDebug
+./gradlew :app:assembleDebug
 ```
 
-The installable debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds this APK on pushes and pull requests to `main`/`master` and on manual workflow dispatch; download it from the `nadim-app-apk` workflow artifact.
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds this APK on pushes to `main` and pull requests.
 
 ## Included
 
-The app has a demo sign-in and direct-entry flow, local Room persistence for posts, comments, likes, saved posts, friends, chats, activity notifications, groups, group posts and private notes. It includes the Android Photo Picker, search, editing/deleting own posts, friends/request/suggestion views, direct chats, local notifications view, group membership and publishing, editable profile/settings, JSON backup/restore through Android's document pickers, notification channel and ringtone controls, and a PIN/biometric-protected vault with Android Keystore-encrypted notes.
-
-Social data is stored locally on the device; this repository does not include a server, account authentication service, or cross-device synchronization. The demo sign-in is not account security.
+- RTL-first Compose screens for feed, friends/chat, notifications, groups, and profile/settings.
+- Semantic light/dark Material 3 color schemes and system/light/dark selection.
+- Room persistence for feed posts with like/save actions.
+- Compose back handling that closes dialogs and chats first, returns to Home from other tabs, and exits from Home.
