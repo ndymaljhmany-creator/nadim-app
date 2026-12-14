@@ -53,10 +53,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun openChat(name: String) { activeChat = name }
     fun closeChat() { activeChat = null }
     fun setTheme(choice: ThemeChoice) { themeChoice = choice }
-    fun setTextScale(scale: Float) { textScale = scale }
+    fun updateTextScale(scale: Float) { textScale = scale }
     fun markAllRead() { readNotifications = true }
-    fun setProfileName(name: String) { profileName = name }
-    fun setFriendsOnly(value: Boolean) { friendsOnly = value }
+    fun updateProfileName(name: String) { profileName = name }
+    fun updateFriendsOnly(value: Boolean) { friendsOnly = value }
     fun toggleGroup(name: String) {
         joinedGroups = if (name in joinedGroups) joinedGroups - name else joinedGroups + name
     }

@@ -462,7 +462,7 @@ private fun ProfileScreen(vm: AppViewModel) {
                             }
                         }
                         Text("حجم النص · ${(vm.textScale * 100).toInt()}%", fontWeight = FontWeight.SemiBold)
-                        Slider(value = vm.textScale, onValueChange = vm::setTextScale, valueRange = .85f..1.25f)
+                        Slider(value = vm.textScale, onValueChange = vm::updateTextScale, valueRange = .85f..1.25f)
                         HorizontalDivider()
                         SettingRow(Icons.Default.Lock, "الخصوصية", if (vm.friendsOnly) "منشوراتك للأصدقاء" else "منشوراتك عامة") { privacyDialog = true }
                         SettingRow(Icons.Default.Backup, "إنشاء نسخة احتياطية", "حفظ منشوراتك كملف JSON") { backupPicker.launch("nadim-backup.json") }
@@ -478,7 +478,7 @@ private fun ProfileScreen(vm: AppViewModel) {
             onDismissRequest = { editDialog = false },
             title = { Text("تعديل الملف الشخصي") },
             text = { OutlinedTextField(value = editedName, onValueChange = { editedName = it }, label = { Text("الاسم") }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { vm.setProfileName(editedName.trim().ifBlank { vm.profileName }); editDialog = false }) { Text("حفظ") } },
+            confirmButton = { TextButton(onClick = { vm.updateProfileName(editedName.trim().ifBlank { vm.profileName }); editDialog = false }) { Text("حفظ") } },
             dismissButton = { TextButton(onClick = { editDialog = false }) { Text("إلغاء") } }
         )
     }
@@ -492,7 +492,7 @@ private fun ProfileScreen(vm: AppViewModel) {
                         Text("منشوراتي للأصدقاء فقط", fontWeight = FontWeight.Medium)
                         Text("تحكم بمن يمكنه رؤية منشوراتك", style = MaterialTheme.typography.bodySmall)
                     }
-                    Switch(checked = vm.friendsOnly, onCheckedChange = vm::setFriendsOnly)
+                    Switch(checked = vm.friendsOnly, onCheckedChange = vm::updateFriendsOnly)
                 }
             },
             confirmButton = { TextButton(onClick = { privacyDialog = false }) { Text("تم") } }
