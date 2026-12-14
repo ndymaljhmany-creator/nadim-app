@@ -1,20 +1,12 @@
-# نديم (Nadim)
+# نديم (Nadeem) - تطبيق تواصل اجتماعي بالهوية التركوازية
 
-An Arabic-first social networking app starter built with Kotlin, Jetpack Compose, Material 3, Room, Coil, and MVVM.
+مشروع أندرويد متكامل ومراجع يضم:
+- شاشة تسجيل الدخول (`LoginActivity`) وشاشة إنشاء حساب جديد (`RegisterActivity`)
+- الشاشة الرئيسية وإضافة المنشورات والتفاعل معها (`MainActivity`)
+- شاشة الملف الشخصي (`ProfileActivity`)
+- شاشة الدردشة وإرسال الرسائل (`ChatActivity`)
+- شاشة الإعدادات بكافة تبويباتها مع البحث الفوري (`SettingsActivity`)
+- الربط مع Firebase (`FirebaseRepository`)
+- سير عمل بناء ملف APK تلقائياً عبر GitHub Actions (`.github/workflows/build_apk.yml`)
 
-## Build
-
-Requires JDK 17 and Android SDK Platform 35.
-
-```sh
-./gradlew :app:assembleDebug
-```
-
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds this APK on pushes to `main` and pull requests.
-
-## Included
-
-- RTL-first Compose screens for feed, friends/chat, notifications, groups, and profile/settings.
-- Semantic light/dark Material 3 color schemes and system/light/dark selection.
-- Room persistence for feed posts with like/save actions.
-- Compose back handling that closes dialogs and chats first, returns to Home from other tabs, and exits from Home.
+ملاحظة: ضع ملف `google-services.json` الخاص بمشروعك على Firebase داخل مجلد `app/` قبل بناء النسخة النهائية.
