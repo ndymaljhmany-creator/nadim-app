@@ -76,7 +76,10 @@ private fun NadimApp(vm: AppViewModel) {
     NadimTheme(dark) {
         CompositionLocalProvider(
             androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl,
-            androidx.compose.ui.platform.LocalDensity provides density.copy(fontScale = density.fontScale * vm.textScale)
+            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                density = density.density,
+                fontScale = density.fontScale * vm.textScale
+            )
         ) {
             Surface(color = MaterialTheme.colorScheme.background) {
                 Column(Modifier.fillMaxSize()) {
