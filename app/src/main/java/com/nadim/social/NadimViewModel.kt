@@ -274,11 +274,11 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
                 add(SocialGroup(id = it.optLong("id"), name = it.getString("name"), description = it.optString("description"),
                     members = it.optInt("members", 1), joined = it.optBoolean("joined", true)))
             }
-            val groupMembers = buildList {
-                val array = root.optJSONArray("groupMembers") ?: org.json.JSONArray()
-                for (i in 0 until array.length()) array.getJSONObject(i).let {
-                    add(GroupMember(groupId = it.optLong("groupId"), name = it.getString("name")))
-                }
+        }
+        val groupMembers = buildList {
+            val array = root.optJSONArray("groupMembers") ?: org.json.JSONArray()
+            for (i in 0 until array.length()) array.getJSONObject(i).let {
+                add(GroupMember(groupId = it.optLong("groupId"), name = it.getString("name")))
             }
         }
         val groupPosts = buildList {

@@ -13,6 +13,7 @@ import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.fragment.app.FragmentActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -294,7 +295,9 @@ private fun NadimApp(vm: NadimViewModel = viewModel()) {
                                 prefs.edit().putString("draft_image", it).apply()
                             },
                             onMessage = { scope.launch { snackbar.showSnackbar(it) } },
-                            onPhoto = { imagePicker.launch(ActivityResultContracts.PickVisualMedia.ImageOnly) }
+                            onPhoto = {
+                                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
                         )
                         Tab.FRIENDS -> FriendsScreen(vm, onChat = { chatPeer = it })
                         Tab.NOTIFICATIONS -> NotificationScreen(vm, notices, onTest = { playRingtone(context, prefs) },
@@ -558,6 +561,7 @@ private fun ChatScreen(
     onBack: () -> Unit,
     onMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val friends by vm.friends.collectAsState(initial = emptyList())
     var selectedPeer by rememberSaveable(peer) {
         mutableStateOf(if (peer == "الرسائل") friends.firstOrNull { it.status == "friend" }?.name else peer)
@@ -598,7 +602,7 @@ private fun ChatScreen(
                 IconButton(onClick = {
                     if (draft.isNotBlank()) {
                         vm.sendMessage(selectedPeer!!, draft.trim())
-                        if (prefs.getBoolean("message_sound", true)) playRingtone(LocalContext.current, prefs)
+                        if (prefs.getBoolean("message_sound", true)) playRingtone(context, prefs)
                         draft = ""
                         onMessage("تم إرسال الرسالة.")
                     }
