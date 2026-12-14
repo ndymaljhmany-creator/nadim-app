@@ -192,9 +192,10 @@ private fun NadimApp(vm: NadimViewModel = viewModel()) {
     var vaultOpen by rememberSaveable { mutableStateOf(false) }
     var selectedImage by rememberSaveable { mutableStateOf(prefs.getString("draft_image", null)) }
     var pendingExportPassword by remember { mutableStateOf<String?>(null) }
-    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingImportContent by remember { mutableStateOf<String?>(null) }
     var showExportPasswordDialog by rememberSaveable { mutableStateOf(false) }
     var showImportPasswordDialog by rememberSaveable { mutableStateOf(false) }
+    var showLegacyBackupDialog by rememberSaveable { mutableStateOf(false) }
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -247,9 +248,21 @@ private fun NadimApp(vm: NadimViewModel = viewModel()) {
         }
     }
     val backupImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            pendingImportUri = uri
-            showImportPasswordDialog = true
+        if (uri != null) scope.launch {
+            try {
+                val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: throw IOException("تعذر فتح ملف النسخة الاحتياطية.")
+                val metadata = org.json.JSONObject(content)
+                pendingImportContent = content
+                when {
+                    metadata.optString("format") == "nadim-encrypted-backup" -> showImportPasswordDialog = true
+                    metadata.optInt("formatVersion") == 1 -> showLegacyBackupDialog = true
+                    else -> throw IllegalArgumentException("صيغة النسخة الاحتياطية غير مدعومة.")
+                }
+            } catch (e: Exception) {
+                pendingImportContent = null
+                snackbar.showSnackbar("فشل فتح النسخة: ${e.localizedMessage ?: "ملف غير صالح"}")
+            }
         }
     }
     val light = themeMode == "Light" || (themeMode == "System" &&
@@ -380,22 +393,51 @@ private fun NadimApp(vm: NadimViewModel = viewModel()) {
                 confirmPassword = false,
                 onDismiss = {
                     showImportPasswordDialog = false
-                    pendingImportUri = null
+                    pendingImportContent = null
                 },
                 onSubmit = { password ->
-                    val uri = pendingImportUri
-                    pendingImportUri = null
+                    val content = pendingImportContent
+                    pendingImportContent = null
                     showImportPasswordDialog = false
-                    if (uri != null) scope.launch {
+                    if (content != null) scope.launch {
                         try {
-                            val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                                ?: throw IOException("تعذر فتح ملف النسخة الاحتياطية.")
-                            vm.restoreEncryptedBackup(json, password)
+                            vm.restoreEncryptedBackup(content, password)
                             snackbar.showSnackbar("تم استيراد النسخة الاحتياطية.")
                         } catch (e: Exception) {
                             snackbar.showSnackbar("فشل الاستيراد: ${e.localizedMessage ?: "ملف غير صالح"}")
                         }
                     }
+                }
+            )
+        }
+        if (showLegacyBackupDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showLegacyBackupDialog = false
+                    pendingImportContent = null
+                },
+                title = { Text("نسخة قديمة غير مشفرة") },
+                text = { Text("هذا الملف غير مشفر. استيراده سيحوّل ملاحظات الخزنة إلى تشفير محلي، لكن احذف الملف القديم أو خزّنه في مكان آمن.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val content = pendingImportContent
+                        pendingImportContent = null
+                        showLegacyBackupDialog = false
+                        if (content != null) scope.launch {
+                            try {
+                                vm.restoreLegacyBackup(content)
+                                snackbar.showSnackbar("تم استيراد النسخة القديمة. أنشئ نسخة جديدة محمية بكلمة مرور.")
+                            } catch (e: Exception) {
+                                snackbar.showSnackbar("فشل الاستيراد: ${e.localizedMessage ?: "ملف غير صالح"}")
+                            }
+                        }
+                    }) { Text("استيراد رغم ذلك") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showLegacyBackupDialog = false
+                        pendingImportContent = null
+                    }) { Text("إلغاء") }
                 }
             )
         }

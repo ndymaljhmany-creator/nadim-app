@@ -228,9 +228,22 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun restoreEncryptedBackup(content: String, password: String) {
-        val root = org.json.JSONObject(withContext(Dispatchers.Default) {
+        val payload = withContext(Dispatchers.Default) {
             BackupCrypto.decrypt(content, password)
-        })
+        }
+        restoreBackupPayload(payload)
+    }
+
+    suspend fun restoreLegacyBackup(content: String) {
+        val legacy = org.json.JSONObject(content)
+        require(legacy.optInt("formatVersion") == 1 && legacy.optString("format").isEmpty()) {
+            "صيغة النسخة القديمة غير مدعومة."
+        }
+        restoreBackupPayload(content)
+    }
+
+    private suspend fun restoreBackupPayload(content: String) {
+        val root = org.json.JSONObject(content)
         require(root.optInt("formatVersion") == 1) { "إصدار ملف النسخة الاحتياطية غير مدعوم." }
         val posts = buildList {
             val array = root.getJSONArray("posts")
