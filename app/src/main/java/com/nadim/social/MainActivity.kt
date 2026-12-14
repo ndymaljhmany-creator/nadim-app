@@ -10,6 +10,9 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
+import android.app.Activity
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,6 +89,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -111,11 +115,21 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flowOf
 
 private val Teal = Color(0xFF14919B)
 private val TealSecondary = Color(0xFF2DD4BF)
@@ -177,6 +191,32 @@ private fun NadimApp(vm: NadimViewModel = viewModel()) {
     var chatPeer by rememberSaveable { mutableStateOf<String?>(null) }
     var vaultOpen by rememberSaveable { mutableStateOf(false) }
     var selectedImage by rememberSaveable { mutableStateOf(prefs.getString("draft_image", null)) }
+    var pendingExportPassword by remember { mutableStateOf<String?>(null) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var showExportPasswordDialog by rememberSaveable { mutableStateOf(false) }
+    var showImportPasswordDialog by rememberSaveable { mutableStateOf(false) }
+    val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) vaultOpen = false
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(activity, vaultOpen) {
+        val window = activity?.window
+        val wasSecure = window?.let {
+            it.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        } ?: false
+        if (vaultOpen) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            if (!wasSecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     val notices by vm.notifications.collectAsState(initial = emptyList())
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -190,26 +230,26 @@ private fun NadimApp(vm: NadimViewModel = viewModel()) {
     val backupExport = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) scope.launch {
+        val password = pendingExportPassword
+        pendingExportPassword = null
+        if (uri != null && password != null) scope.launch {
             try {
-                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(vm.exportJson()) }
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                    it.write(vm.exportEncryptedBackup(password))
+                }
                     ?: throw IOException("تعذر فتح ملف النسخة الاحتياطية للكتابة.")
                 snackbar.showSnackbar("تم تصدير النسخة الاحتياطية.")
             } catch (e: Exception) {
                 snackbar.showSnackbar("فشل التصدير: ${e.localizedMessage ?: "خطأ غير معروف"}")
             }
+        } else if (uri != null) {
+            scope.launch { snackbar.showSnackbar("انتهت جلسة التصدير؛ أعد المحاولة.") }
         }
     }
     val backupImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            try {
-                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: throw IOException("تعذر فتح ملف النسخة الاحتياطية.")
-                vm.restoreJson(json)
-                snackbar.showSnackbar("تم استيراد النسخة الاحتياطية.")
-            } catch (e: Exception) {
-                snackbar.showSnackbar("فشل الاستيراد: ${e.localizedMessage ?: "ملف غير صالح"}")
-            }
+        if (uri != null) {
+            pendingImportUri = uri
+            showImportPasswordDialog = true
         }
     }
     val light = themeMode == "Light" || (themeMode == "System" &&
@@ -309,7 +349,7 @@ private fun NadimApp(vm: NadimViewModel = viewModel()) {
                             vm, prefs, themeMode,
                             onTheme = { themeMode = it; prefs.edit().putString("theme", it).apply() },
                             onTextScale = { textScale = it; prefs.edit().putFloat("text_scale", it).apply() },
-                            onExport = { backupExport.launch("nadim-backup.json") },
+                            onExport = { showExportPasswordDialog = true },
                             onImport = { backupImport.launch(arrayOf("application/json", "text/*")) },
                             onLogout = {
                                 prefs.edit().putBoolean("logged_in", false).apply()
@@ -322,7 +362,92 @@ private fun NadimApp(vm: NadimViewModel = viewModel()) {
                 }
             }
         }
+        if (showExportPasswordDialog) {
+            BackupPasswordDialog(
+                title = "حماية النسخة الاحتياطية",
+                confirmPassword = true,
+                onDismiss = { showExportPasswordDialog = false },
+                onSubmit = { password ->
+                    pendingExportPassword = password
+                    showExportPasswordDialog = false
+                    backupExport.launch("nadim-backup.json")
+                }
+            )
+        }
+        if (showImportPasswordDialog) {
+            BackupPasswordDialog(
+                title = "فتح النسخة الاحتياطية",
+                confirmPassword = false,
+                onDismiss = {
+                    showImportPasswordDialog = false
+                    pendingImportUri = null
+                },
+                onSubmit = { password ->
+                    val uri = pendingImportUri
+                    pendingImportUri = null
+                    showImportPasswordDialog = false
+                    if (uri != null) scope.launch {
+                        try {
+                            val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                                ?: throw IOException("تعذر فتح ملف النسخة الاحتياطية.")
+                            vm.restoreEncryptedBackup(json, password)
+                            snackbar.showSnackbar("تم استيراد النسخة الاحتياطية.")
+                        } catch (e: Exception) {
+                            snackbar.showSnackbar("فشل الاستيراد: ${e.localizedMessage ?: "ملف غير صالح"}")
+                        }
+                    }
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun BackupPasswordDialog(
+    title: String,
+    confirmPassword: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (confirmPassword) "استخدم كلمة مرور من 8 أحرف على الأقل. ستحتاج إليها لاستعادة الملف." else "أدخل كلمة المرور المستخدمة عند إنشاء الملف.")
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    label = { Text("كلمة المرور") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation()
+                )
+                if (confirmPassword) {
+                    OutlinedTextField(
+                        value = confirmation,
+                        onValueChange = { confirmation = it; error = null },
+                        label = { Text("تأكيد كلمة المرور") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                when {
+                    password.length < 8 -> error = "يجب ألا تقل كلمة المرور عن 8 أحرف."
+                    confirmPassword && password != confirmation -> error = "كلمتا المرور غير متطابقتين."
+                    else -> onSubmit(password)
+                }
+            }) { Text(if (confirmPassword) "اختيار الملف" else "استعادة") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
 }
 
 @Composable
@@ -869,7 +994,7 @@ private fun ProfileScreen(
             }
             item {
                 SettingsCard("البيانات والنسخ الاحتياطي") {
-                    Text("تصدير بياناتك إلى ملف JSON أو استعادة نسخة سابقة.", color = Muted)
+                    Text("النسخ الاحتياطية مشفرة بكلمة مرور تختارها. احتفظ بها؛ لا يمكن استعادة الملف بدونها.", color = Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onExport) { Text("تصدير JSON") }
                         OutlinedButton(onClick = onImport) { Text("استعادة") }
@@ -945,29 +1070,54 @@ private fun VaultScreen(
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val savedHash = prefs.getString("vault_pin_hash", null)
-    var unlocked by rememberSaveable { mutableStateOf(false) }
-    var pin by rememberSaveable { mutableStateOf("") }
-    var noteText by rememberSaveable { mutableStateOf("") }
-    val notes by vm.privateNotes.collectAsState(initial = emptyList())
+    var unlocked by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    var checkingPin by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val notesFlow = remember(unlocked, vm) { if (unlocked) vm.privateNotes else flowOf(emptyList()) }
+    val notes by notesFlow.collectAsState(initial = emptyList())
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("الخزنة الخاصة", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Teal)
-            TextButton(onClick = onClose) { Text("إغلاق") }
+            TextButton(onClick = { unlocked = false; onClose() }) { Text("إغلاق") }
         }
         if (!unlocked) {
             Text(if (savedHash == null) "أنشئ رمز PIN لحماية ملاحظاتك الخاصة." else "أدخل رمز PIN لفتح ملاحظاتك.", color = Muted)
             OutlinedTextField(pin, { pin = it }, label = { Text("رمز PIN") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), visualTransformation = PasswordVisualTransformation())
-            Button(onClick = {
-                if (pin.length < 4) onMessage("استخدم أربعة أرقام على الأقل.")
-                else if (savedHash == null) {
-                    prefs.edit().putString("vault_pin_hash", hashPin(pin)).apply()
-                    pin = ""
-                    unlocked = true
-                } else if (savedHash == hashPin(pin)) {
-                    pin = ""
-                    unlocked = true
-                } else onMessage("رمز PIN غير صحيح.")
-            }) { Text(if (savedHash == null) "إنشاء PIN وفتح الخزنة" else "فتح الخزنة") }
+            Button(
+                enabled = !checkingPin,
+                onClick = {
+                    if (pin.length < 4) {
+                        onMessage("استخدم أربعة أرقام على الأقل.")
+                    } else {
+                        checkingPin = true
+                        scope.launch {
+                            try {
+                                if (savedHash == null) {
+                                    val encodedHash = withContext(Dispatchers.Default) { hashPin(pin) }
+                                    prefs.edit().putString("vault_pin_hash", encodedHash).apply()
+                                    pin = ""
+                                    unlocked = true
+                                } else {
+                                    val result = withContext(Dispatchers.Default) { verifyPin(pin, savedHash) }
+                                    if (result.valid) {
+                                        result.upgradedHash?.let { prefs.edit().putString("vault_pin_hash", it).apply() }
+                                        pin = ""
+                                        unlocked = true
+                                    } else {
+                                        onMessage("رمز PIN غير صحيح.")
+                                    }
+                                }
+                            } catch (e: GeneralSecurityException) {
+                                onMessage("تعذر التحقق من رمز PIN: ${e.localizedMessage ?: "خطأ أمني"}")
+                            } finally {
+                                checkingPin = false
+                            }
+                        }
+                    }
+                }
+            ) { Text(if (checkingPin) "جارٍ التحقق..." else if (savedHash == null) "إنشاء PIN وفتح الخزنة" else "فتح الخزنة") }
             if (savedHash != null) {
                 OutlinedButton(onClick = {
                     val biometric = BiometricManager.from(context)
@@ -1013,8 +1163,58 @@ private fun VaultScreen(
     }
 }
 
-private fun hashPin(pin: String): String =
-    MessageDigest.getInstance("SHA-256").digest(pin.toByteArray()).joinToString("") { "%02x".format(it) }
+private data class PinVerification(val valid: Boolean, val upgradedHash: String? = null)
+
+private const val PIN_HASH_ITERATIONS = 600_000
+
+private fun hashPin(pin: String): String {
+    val salt = ByteArray(16).also(SecureRandom()::nextBytes)
+    val hash = derivePinHash(pin, salt, PIN_HASH_ITERATIONS)
+    return listOf(
+        "pbkdf2_sha256",
+        PIN_HASH_ITERATIONS.toString(),
+        Base64.encodeToString(salt, Base64.NO_WRAP),
+        Base64.encodeToString(hash, Base64.NO_WRAP)
+    ).joinToString(":")
+}
+
+private fun verifyPin(pin: String, encoded: String): PinVerification {
+    if (!encoded.startsWith("pbkdf2_sha256:")) {
+        val legacyHash = MessageDigest.getInstance("SHA-256")
+            .digest(pin.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val valid = MessageDigest.isEqual(
+            legacyHash.toByteArray(Charsets.US_ASCII),
+            encoded.toByteArray(Charsets.US_ASCII)
+        )
+        return PinVerification(valid, if (valid) hashPin(pin) else null)
+    }
+
+    val parts = encoded.split(':')
+    if (parts.size != 4 || parts[0] != "pbkdf2_sha256" ||
+        parts[1].toIntOrNull() != PIN_HASH_ITERATIONS
+    ) return PinVerification(false)
+
+    return try {
+        val salt = Base64.decode(parts[2], Base64.NO_WRAP)
+        val expected = Base64.decode(parts[3], Base64.NO_WRAP)
+        if (salt.size != 16 || expected.size != 32) return PinVerification(false)
+        val actual = derivePinHash(pin, salt, PIN_HASH_ITERATIONS)
+        PinVerification(MessageDigest.isEqual(actual, expected))
+    } catch (e: IllegalArgumentException) {
+        PinVerification(false)
+    }
+}
+
+@Throws(GeneralSecurityException::class)
+private fun derivePinHash(pin: String, salt: ByteArray, iterations: Int): ByteArray {
+    val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, 256)
+    return try {
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    } finally {
+        spec.clearPassword()
+    }
+}
 
 private fun playRingtone(context: Context, prefs: android.content.SharedPreferences) {
     val selected = prefs.getString("ringtone_uri", null)?.let(Uri::parse)

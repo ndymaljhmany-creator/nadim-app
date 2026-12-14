@@ -8,13 +8,21 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import android.util.Base64
+import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import javax.crypto.AEADBadTagException
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 
 class NadimViewModel(application: Application) : AndroidViewModel(application) {
     private val database = NadimDatabase.get(application)
@@ -148,7 +156,7 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { dao.deletePrivateNote(id) }
     }
 
-    suspend fun exportJson(): String {
+    suspend fun exportEncryptedBackup(password: String): String {
         val json = org.json.JSONObject()
         json.put("formatVersion", 1)
         json.put("posts", org.json.JSONArray().also { array ->
@@ -207,7 +215,7 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
         json.put("settings", org.json.JSONObject().apply {
             listOf(
                 "display_name", "bio", "privacy", "visibility", "blocked", "theme",
-                "notifications_enabled", "message_sound", "text_scale", "ringtone_uri", "vault_pin_hash"
+                "notifications_enabled", "message_sound", "text_scale", "ringtone_uri"
             ).forEach { key ->
                 when (key) {
                     "notifications_enabled", "message_sound" -> put(key, preferences.getBoolean(key, true))
@@ -216,11 +224,13 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         })
-        return json.toString(2)
+        return withContext(Dispatchers.Default) { BackupCrypto.encrypt(json.toString(2), password) }
     }
 
-    suspend fun restoreJson(content: String) {
-        val root = org.json.JSONObject(content)
+    suspend fun restoreEncryptedBackup(content: String, password: String) {
+        val root = org.json.JSONObject(withContext(Dispatchers.Default) {
+            BackupCrypto.decrypt(content, password)
+        })
         require(root.optInt("formatVersion") == 1) { "إصدار ملف النسخة الاحتياطية غير مدعوم." }
         val posts = buildList {
             val array = root.getJSONArray("posts")
@@ -328,6 +338,7 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
                             preferences.edit().putBoolean(key, values.optBoolean(key)).apply()
                         "text_scale" ->
                             preferences.edit().putFloat(key, values.optDouble(key, 1.0).toFloat()).apply()
+                        "vault_pin_hash" -> Unit
                         else -> values.optString(key).takeIf(String::isNotEmpty)?.let {
                             preferences.edit().putString(key, it).apply()
                         }
@@ -335,6 +346,69 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+}
+
+private object BackupCrypto {
+    private const val FORMAT = "nadim-encrypted-backup"
+    private const val VERSION = 1
+    private const val ITERATIONS = 600_000
+    private const val KEY_SIZE_BITS = 256
+    private const val SALT_SIZE_BYTES = 16
+    private const val IV_SIZE_BYTES = 12
+
+    fun encrypt(plaintext: String, password: String): String {
+        require(password.length >= 8) { "كلمة مرور النسخة يجب ألا تقل عن 8 أحرف." }
+        val salt = ByteArray(SALT_SIZE_BYTES).also(SecureRandom()::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, deriveKey(password, salt))
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        return org.json.JSONObject()
+            .put("format", FORMAT)
+            .put("version", VERSION)
+            .put("kdf", "PBKDF2WithHmacSHA256")
+            .put("iterations", ITERATIONS)
+            .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .put("ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+            .toString(2)
+    }
+
+    fun decrypt(envelopeJson: String, password: String): String {
+        require(password.length >= 8) { "كلمة المرور غير صحيحة." }
+        val envelope = org.json.JSONObject(envelopeJson)
+        require(envelope.optString("format") == FORMAT && envelope.optInt("version") == VERSION) {
+            "صيغة النسخة الاحتياطية غير مدعومة."
+        }
+        require(envelope.optString("kdf") == "PBKDF2WithHmacSHA256" &&
+            envelope.optInt("iterations") == ITERATIONS
+        ) { "إعدادات تشفير النسخة الاحتياطية غير مدعومة." }
+
+        val salt = Base64.decode(envelope.getString("salt"), Base64.NO_WRAP)
+        val iv = Base64.decode(envelope.getString("iv"), Base64.NO_WRAP)
+        val ciphertext = Base64.decode(envelope.getString("ciphertext"), Base64.NO_WRAP)
+        require(salt.size == SALT_SIZE_BYTES && iv.size == IV_SIZE_BYTES && ciphertext.size >= 16) {
+            "ملف النسخة الاحتياطية تالف."
+        }
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, deriveKey(password, salt), javax.crypto.spec.GCMParameterSpec(128, iv))
+        return try {
+            cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
+        } catch (e: AEADBadTagException) {
+            throw IllegalArgumentException("كلمة مرور النسخة غير صحيحة أو الملف تالف.", e)
+        }
+    }
+
+    @Throws(GeneralSecurityException::class)
+    private fun deriveKey(password: String, salt: ByteArray): SecretKeySpec {
+        val spec = PBEKeySpec(password.toCharArray(), salt, ITERATIONS, KEY_SIZE_BITS)
+        val keyBytes = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return SecretKeySpec(keyBytes, "AES")
     }
 }
 
