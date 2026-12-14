@@ -69,6 +69,9 @@ data class SocialGroup(
     val joined: Boolean = true
 )
 
+@Entity(tableName = "group_members", primaryKeys = ["groupId", "name"])
+data class GroupMember(val groupId: Long, val name: String)
+
 @Entity(tableName = "group_posts")
 data class GroupPost(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -141,6 +144,15 @@ interface NadimDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putGroup(group: SocialGroup): Long
 
+    @Query("SELECT * FROM group_members WHERE groupId = :groupId ORDER BY name")
+    fun observeGroupMembers(groupId: Long): Flow<List<GroupMember>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putGroupMember(member: GroupMember)
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId AND name = :name")
+    suspend fun removeGroupMember(groupId: Long, name: String)
+
     @Query("SELECT * FROM group_posts WHERE groupId = :groupId ORDER BY createdAt DESC")
     fun observeGroupPosts(groupId: Long): Flow<List<GroupPost>>
 
@@ -183,6 +195,9 @@ interface NadimDao {
     @Query("SELECT * FROM group_posts ORDER BY id")
     suspend fun allGroupPosts(): List<GroupPost>
 
+    @Query("SELECT * FROM group_members ORDER BY groupId, name")
+    suspend fun allGroupMembers(): List<GroupMember>
+
     @Query("DELETE FROM posts")
     suspend fun clearPosts()
 
@@ -204,6 +219,9 @@ interface NadimDao {
     @Query("DELETE FROM group_posts")
     suspend fun clearGroupPosts()
 
+    @Query("DELETE FROM group_members")
+    suspend fun clearGroupMembers()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPosts(items: List<Post>)
 
@@ -223,13 +241,16 @@ interface NadimDao {
     suspend fun insertGroups(items: List<SocialGroup>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGroupMembers(items: List<GroupMember>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGroupPosts(items: List<GroupPost>)
 }
 
 @Database(
     entities = [
         Post::class, PostComment::class, ActivityNotification::class, FriendEntry::class,
-        ChatMessage::class, SocialGroup::class, GroupPost::class, PrivateNote::class
+        ChatMessage::class, SocialGroup::class, GroupMember::class, GroupPost::class, PrivateNote::class
     ],
     version = 1,
     exportSchema = false

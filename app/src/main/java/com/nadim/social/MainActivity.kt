@@ -562,6 +562,11 @@ private fun ChatScreen(
     var selectedPeer by rememberSaveable(peer) {
         mutableStateOf(if (peer == "الرسائل") friends.firstOrNull { it.status == "friend" }?.name else peer)
     }
+    LaunchedEffect(peer, friends) {
+        if (peer == "الرسائل" && selectedPeer == null) {
+            selectedPeer = friends.firstOrNull { it.status == "friend" }?.name
+        }
+    }
     var draft by rememberSaveable { mutableStateOf("") }
     val messages by (selectedPeer?.let(vm::chat) ?: vm.chat("")).collectAsState(initial = emptyList())
     Column(Modifier.fillMaxSize()) {
@@ -677,6 +682,7 @@ private fun GroupsScreen(vm: NadimViewModel) {
 @Composable
 private fun GroupDetail(group: SocialGroup, vm: NadimViewModel, onClose: () -> Unit) {
     val posts by vm.groupPosts(group.id).collectAsState(initial = emptyList())
+    val members by vm.groupMembers(group.id).collectAsState(initial = emptyList())
     var draft by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onClose,
@@ -684,6 +690,7 @@ private fun GroupDetail(group: SocialGroup, vm: NadimViewModel, onClose: () -> U
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${group.members} أعضاء · ${group.description}", color = Muted)
+                Text("الأعضاء: ${members.joinToString { it.name }.ifBlank { "لا يوجد أعضاء بعد" }}", color = Muted)
                 OutlinedTextField(draft, { draft = it }, placeholder = { Text("اكتب منشوراً للمجموعة") })
                 Button(onClick = { if (group.joined && draft.isNotBlank()) { vm.publishGroupPost(group, draft.trim()); draft = "" } }, enabled = group.joined) {
                     Text("نشر للمجموعة")

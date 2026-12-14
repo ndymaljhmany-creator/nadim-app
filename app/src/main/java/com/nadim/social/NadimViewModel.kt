@@ -45,7 +45,8 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 dao.putFriend(FriendEntry("سارة", "request", "أرسلت إليك طلب صداقة"))
                 dao.putFriend(FriendEntry("عمر", "suggestion", "لديكما أصدقاء مشتركون"))
-                dao.putGroup(SocialGroup(name = "مساحة القراءة", description = "نشارك الكتب والأفكار"))
+                val groupId = dao.putGroup(SocialGroup(name = "مساحة القراءة", description = "نشارك الكتب والأفكار"))
+                dao.putGroupMember(GroupMember(groupId, "أنت"))
             }
         }
     }
@@ -53,6 +54,7 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
     fun search(query: String): Flow<List<Post>> = dao.searchPosts(query)
     fun chat(peer: String): Flow<List<ChatMessage>> = dao.observeChat(peer)
     fun groupPosts(groupId: Long): Flow<List<GroupPost>> = dao.observeGroupPosts(groupId)
+    fun groupMembers(groupId: Long): Flow<List<GroupMember>> = dao.observeGroupMembers(groupId)
 
     fun publish(content: String, privacy: String, imageUri: String?, editId: Long? = null) {
         viewModelScope.launch {
@@ -116,12 +118,17 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createGroup(name: String, description: String) {
-        viewModelScope.launch { dao.putGroup(SocialGroup(name = name, description = description)) }
+        viewModelScope.launch {
+            val id = dao.putGroup(SocialGroup(name = name, description = description))
+            dao.putGroupMember(GroupMember(id, "أنت"))
+        }
     }
 
     fun joinGroup(group: SocialGroup) {
         viewModelScope.launch {
             dao.putGroup(group.copy(joined = !group.joined, members = (group.members + if (group.joined) -1 else 1).coerceAtLeast(0)))
+            if (group.joined) dao.removeGroupMember(group.id, "أنت")
+            else dao.putGroupMember(GroupMember(group.id, "أنت"))
         }
     }
 
@@ -179,6 +186,11 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
             dao.allGroups().forEach { g ->
                 array.put(org.json.JSONObject().put("id", g.id).put("name", g.name)
                     .put("description", g.description).put("members", g.members).put("joined", g.joined))
+            }
+        })
+        json.put("groupMembers", org.json.JSONArray().also { array ->
+            dao.allGroupMembers().forEach { member ->
+                array.put(org.json.JSONObject().put("groupId", member.groupId).put("name", member.name))
             }
         })
         json.put("groupPosts", org.json.JSONArray().also { array ->
@@ -262,6 +274,12 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
                 add(SocialGroup(id = it.optLong("id"), name = it.getString("name"), description = it.optString("description"),
                     members = it.optInt("members", 1), joined = it.optBoolean("joined", true)))
             }
+            val groupMembers = buildList {
+                val array = root.optJSONArray("groupMembers") ?: org.json.JSONArray()
+                for (i in 0 until array.length()) array.getJSONObject(i).let {
+                    add(GroupMember(groupId = it.optLong("groupId"), name = it.getString("name")))
+                }
+            }
         }
         val groupPosts = buildList {
             val array = root.optJSONArray("groupPosts") ?: org.json.JSONArray()
@@ -292,6 +310,7 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
             dao.clearMessages()
             dao.clearGroups()
             dao.clearGroupPosts()
+            dao.clearGroupMembers()
             dao.clearPrivateNotes()
             dao.insertPosts(posts)
             dao.insertComments(comments)
@@ -299,6 +318,7 @@ class NadimViewModel(application: Application) : AndroidViewModel(application) {
             dao.insertNotifications(notes)
             dao.insertMessages(messages)
             dao.insertGroups(groups)
+            dao.insertGroupMembers(groupMembers)
             dao.insertGroupPosts(groupPosts)
             dao.insertPrivateNotes(privateNotes)
             settings?.let { values ->
