@@ -1,6 +1,0 @@
-<resources>
-    <string name="app_name">نديم</string>
-    <string name="app_name_latin">Nadim</string>
-    <string name="notification_channel_name">إشعارات نديم</string>
-    <string name="notification_channel_description">تنبيهات النشاط والرسائل في نديم</string>
-</resources>
